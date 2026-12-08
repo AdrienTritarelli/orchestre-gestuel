@@ -80,32 +80,188 @@ const SEGMENTS = [
   [13, 17], [0, 17], [17, 18], [18, 19], [19, 20],
 ];
 
+
+const mains = [
+    {
+        nom: 'Gauche',
+        couleur: '#a855f7',
+        pince: false,
+        compteurFrame: 0,
+        positionDerniereImage: null,
+        positionAvantDerniereImage: null,
+        positionVerticaleLissee: null,
+        indiceNote: null,
+        octave: 3
+    },
+    {
+        nom: 'Droite',
+        couleur: '#00ff88',
+        pince: false,
+        compteurFrame: 0,
+        positionDerniereImage: null,
+        positionAvantDerniereImage: null,
+        positionVerticaleLissee: null,
+        indiceNote: null,
+        octave: 4
+    }
+];
+
+let nbImages = 0;
+let dernierTemps = performance.now();
+
+function majFPS(temps) {
+
+    nbImages++;
+
+    const duree = temps - dernierTemps;
+
+    if (duree >= 1000) {
+
+        const fps = nbImages * 1000 / duree;
+
+        document.getElementById('ips').textContent = fps.toFixed(1);
+
+        nbImages = 0;
+        dernierTemps = temps;
+    }
+}
+
+
+
+
 function boucle(maintenant) {
 
-    // détection des mains
+    // Détection des mains et mesure du temps de détection
+    const debut = performance.now();
+
     const res = detecteur.detectForVideo(video, maintenant);
 
-    // suppr tout le canva
+    const dureeDetection = performance.now() - debut;
+
+    document.getElementById('duree').textContent =
+        dureeDetection.toFixed(1) + ' ms';
+
     ctx.clearRect(0, 0, W, H);
 
-    // Afficher toutes les mains détectées
-    if (document.getElementById('voirPoints').checked) {
+    // Identifier les deux mains
+    const mainsAssociees = associerMains(res.landmarks);
 
-        for (const points of res.landmarks) {
-            dessinerMain(points, '#00ff88');
+    const ecartsPouceIndex = [];
+    const gestesDetectes = [];
+    const notesDetectees = [];
+
+    // Traiter les deux mains de notre application
+    for (let i = 0; i < mains.length; i++) {
+
+        const main = mains[i];
+        const points = mainsAssociees[i];
+
+        // Si cette main est absente
+        if (points === null) {
+
+            main.pince = false;
+            main.compteurFrame = 0;
+
+            main.positionDerniereImage = null;
+            main.positionAvantDerniereImage = null;
+            main.positionVerticaleLissee = null;
+            main.indiceNote = null;
+
+            ecartsPouceIndex.push(main.nom + ' : –');
+            gestesDetectes.push(main.nom + ' : Absente');
+            notesDetectees.push(main.nom + ' : –');
+
+            continue;
         }
+
+        // Mémoriser la position de la main
+        const centre = centreMain(points);
+
+        main.positionAvantDerniereImage =
+            main.positionDerniereImage;
+
+        main.positionDerniereImage = centre;
+
+        // Mesurer et reconnaître le pincement
+        const mesures = mesurer(points);
+
+        majPincement(main, mesures);
+
+        // Déterminer la note
+        majNote(main, centre);
+
+        // Dessiner la main
+        const couleur = main.pince
+            ? '#ff4444'
+            : main.couleur;
+
+        if (document.getElementById('voirPoints').checked) {
+
+            dessinerMain(points, couleur);
+
+            // Afficher l'identité de la main
+            const positionEcran = versEcran(centre);
+
+            ctx.fillStyle = main.couleur;
+            ctx.font = 'bold 22px Arial';
+
+            ctx.fillText(
+                main.nom,
+                positionEcran.x + 15,
+                positionEcran.y + 30
+            );
+        }
+
+        // Préparer les informations à afficher
+        ecartsPouceIndex.push(
+            main.nom + ' : ' +
+            mesures.ecartPouceIndex.toFixed(2)
+        );
+
+        gestesDetectes.push(
+            main.nom + ' : ' +
+            (main.pince ? 'Pincement' : 'Repos')
+        );
+
+        notesDetectees.push(
+            main.nom + ' : ' + nomNote(main)
+        );
     }
 
-    console.log(res.landmarks);
+    // Afficher les informations
+    document.getElementById('ecart').textContent =
+        ecartsPouceIndex.join(' / ');
+
+    document.getElementById('geste').textContent =
+        gestesDetectes.join(' / ');
+
+    document.getElementById('notes').textContent =
+        notesDetectees.join(' / ');
+
+    majFPS(maintenant);
 
     video.requestVideoFrameCallback(boucle);
 }
+
+
 
 
 function dessinerMain(points, couleur) {
 
     ctx.strokeStyle = couleur;
     ctx.lineWidth = 3;
+
+    // dessiner les 21 articulations
+    ctx.fillStyle = 'white';
+
+    for (const p of points) {
+
+        const position = versEcran(p);
+
+        ctx.beginPath();
+        ctx.arc(position.x, position.y, 4, 0, 2 * Math.PI);
+        ctx.fill();
+    }
 
     // dessiner les segments de la main
     for (const [i, j] of SEGMENTS) {
@@ -120,31 +276,237 @@ function dessinerMain(points, couleur) {
         ctx.stroke();
     }
 
-    // dessiner les 21 articulations
-    ctx.fillStyle = 'white';
 
-    for (const p of points) {
-
-        const position = versEcran(p);
-
-        ctx.beginPath();
-        ctx.arc(position.x, position.y, 4, 0, 2 * Math.PI);
-        ctx.fill();
-    }
 }
 
 
 // Étape 4 : mesurer la main
 
+function dist(pointA, pointB) {
+    return Math.hypot((pointA.x - pointB.x) * aspect, pointA.y - pointB.y);
+}
+
+function tailleMain(points) {
+    return dist(points[0], points[9]); // point 0 ça correspond à base de la main et le 9 c'est le point juste en dessous du début du majeur
+}
+
+function mesurer(points) {
+
+    const ecartPouceIndex = dist(points[4], points[8]) / tailleMain(points);
+
+    const indexLoin = dist(points[8], points[0]) > dist(points[5], points[0]) * 1.15;
+
+    return { ecartPouceIndex, indexLoin };
+}
+
 // Étape 5 : reconnaître le geste
+
+const ENTREE_PINCE = 0.35;
+const SORTIE_PINCE = 0.50;
+const STABILITE = 3;
+
+function estPince(mesures, pinceAvant) {
+
+    const seuil = pinceAvant ? SORTIE_PINCE : ENTREE_PINCE;
+    return mesures.indexLoin && mesures.ecartPouceIndex < seuil;
+}
+
+function majPincement(main, mesures) {
+
+    const pincementDetecte = estPince(mesures, main.pince);
+
+    if (pincementDetecte === main.pince) {
+        main.compteurFrame = 0;
+    } else {
+        main.compteurFrame++;
+
+        if (main.compteurFrame >= STABILITE) {
+            main.pince = pincementDetecte;
+            main.compteurFrame = 0;
+        }
+    }
+
+    return main.pince;
+}
 
 // Étape 6 : le curseur
 
+function centreMain(points) {
+
+    return {
+        x: (points[0].x + points[9].x) / 2,
+        y: (points[0].y + points[9].y) / 2
+    };
+}
+
+function distanceSuivi(main, centreDetecte) {
+
+    const dernierePosition = main.positionDerniereImage;
+    const anciennePosition = main.positionAvantDerniereImage;
+
+    if (dernierePosition === null) {
+        return Infinity;
+    }
+
+    if (anciennePosition === null) {
+        return dist(dernierePosition, centreDetecte);
+    }
+
+    const positionEstimee = {
+        x: dernierePosition.x + (dernierePosition.x - anciennePosition.x),
+        y: dernierePosition.y + (dernierePosition.y - anciennePosition.y)
+    };
+
+    return dist(positionEstimee, centreDetecte);
+}
+
+
+
+function associerMains(landmarks) {
+
+    // resultat : [points main gauche, points main droite]
+    const mainsAssociees = [null, null];
+
+    const centres = landmarks.map(points => centreMain(points));
+
+    const gaucheConnue = mains[0].positionDerniereImage !== null;
+    const droiteConnue = mains[1].positionDerniereImage !== null;
+
+    // aucune main détectée
+    if (landmarks.length === 0) {
+        return mainsAssociees;
+    }
+
+    // une seule main détectée
+    if (landmarks.length === 1) {
+
+        let indiceMain;
+
+        if (!gaucheConnue && !droiteConnue) {
+
+            // Coordonnées caméra : inversion à cause du miroir
+            indiceMain = centres[0].x > 0.5 ? 0 : 1;
+
+        } else {
+
+            const distanceGauche = distanceSuivi(mains[0], centres[0]);
+            const distanceDroite = distanceSuivi(mains[1], centres[0]);
+
+            indiceMain = distanceGauche <= distanceDroite ? 0 : 1;
+        }
+
+        mainsAssociees[indiceMain] = landmarks[0];
+
+        return mainsAssociees;
+    }
+
+    // deux mains détectées
+    let indiceGauche;
+
+    if (gaucheConnue && droiteConnue) {
+
+        // Association : première à gauche, deuxième à droite
+        const distanceA =
+            distanceSuivi(mains[0], centres[0]) +
+            distanceSuivi(mains[1], centres[1]);
+
+        // Association inverse
+        const distanceB =
+            distanceSuivi(mains[0], centres[1]) +
+            distanceSuivi(mains[1], centres[0]);
+
+        indiceGauche = distanceA <= distanceB ? 0 : 1;
+
+    } else if (gaucheConnue) {
+
+        indiceGauche =
+            distanceSuivi(mains[0], centres[0]) <=
+            distanceSuivi(mains[0], centres[1]) ? 0 : 1;
+
+    } else if (droiteConnue) {
+
+        indiceGauche =
+            distanceSuivi(mains[1], centres[0]) <=
+            distanceSuivi(mains[1], centres[1]) ? 1 : 0;
+
+    } else {
+
+        // première apparition des deux mains
+        indiceGauche = centres[0].x > centres[1].x ? 0 : 1;
+    }
+
+    mainsAssociees[0] = landmarks[indiceGauche];
+    mainsAssociees[1] = landmarks[1 - indiceGauche];
+
+    return mainsAssociees;
+}
+
+
 // Étape 7 : attraper, déplacer, déposer
 
-// Étape 8 : les zones et le score
+const GAMME = [
+    { nom: 'Do', freq: 261.63 },
+    { nom: 'Ré', freq: 293.66 },
+    { nom: 'Mi', freq: 329.63 },
+    { nom: 'Fa', freq: 349.23 },
+    { nom: 'Sol', freq: 392.00 },
+    { nom: 'La', freq: 440.00 },
+    { nom: 'Si', freq: 493.88 },
+    { nom: 'Do', freq: 523.25 }
+];
 
-// Étape 9 : poing maintenu une seconde
+const ALPHA_HAUTEUR = 0.5;
+const MARGE_NOTE = 0.15;
+
+const LIMITE_HAUTE = 0.15;
+const LIMITE_BASSE = 0.85;
+
+
+function majNote(main, centre) {
+
+    if (main.positionVerticaleLissee === null) {
+        main.positionVerticaleLissee = centre.y;
+    } else {
+        main.positionVerticaleLissee += ALPHA_HAUTEUR * (centre.y - main.positionVerticaleLissee);
+    }
+
+    // convertir la hauteur en position dans la gamme
+    const hauteur = (LIMITE_BASSE - main.positionVerticaleLissee) / (LIMITE_BASSE - LIMITE_HAUTE);
+
+    const positionDansGamme = Math.max(0, Math.min(GAMME.length, hauteur * GAMME.length));
+
+    const indiceNoteDetectee = Math.min(GAMME.length - 1, Math.floor(positionDansGamme));
+
+    // première note de la main
+    if (main.indiceNote === null) {
+
+        main.indiceNote = indiceNoteDetectee;
+
+    } else if (
+        positionDansGamme >= main.indiceNote + 1 + MARGE_NOTE ||
+        positionDansGamme < main.indiceNote - MARGE_NOTE
+    ) {
+
+        // changer uniquement si on dépasse la marge
+        main.indiceNote = indiceNoteDetectee;
+    }
+}
+
+function nomNote(main) {
+
+    const note = GAMME[main.indiceNote];
+
+    const octave = main.indiceNote === GAMME.length - 1 ? main.octave + 1 : main.octave;
+
+    return note.nom + octave;
+}
+
+function frequenceNote(main) {
+
+    const note = GAMME[main.indiceNote];
+
+    return note.freq * Math.pow(2, main.octave - 4);
+}
 
 
 
