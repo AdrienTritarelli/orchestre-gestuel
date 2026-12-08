@@ -67,14 +67,72 @@ async function chargerModele() {
 
 // Étape 3 : la boucle et le dessin de la main
 
+function versEcran(point) {
+    return {
+        x: (1 - point.x) * W,
+        y: point.y * H
+    };
+}
+
+const SEGMENTS = [
+  [0, 1], [1, 2], [2, 3], [3, 4], [0, 5], [5, 6], [6, 7], [7, 8],
+  [5, 9], [9, 10], [10, 11], [11, 12], [9, 13], [13, 14], [14, 15], [15, 16],
+  [13, 17], [0, 17], [17, 18], [18, 19], [19, 20],
+];
+
 function boucle(maintenant) {
 
+    // détection des mains
     const res = detecteur.detectForVideo(video, maintenant);
+
+    // suppr tout le canva
+    ctx.clearRect(0, 0, W, H);
+
+    // Afficher toutes les mains détectées
+    if (document.getElementById('voirPoints').checked) {
+
+        for (const points of res.landmarks) {
+            dessinerMain(points, '#00ff88');
+        }
+    }
 
     console.log(res.landmarks);
 
     video.requestVideoFrameCallback(boucle);
 }
+
+
+function dessinerMain(points, couleur) {
+
+    ctx.strokeStyle = couleur;
+    ctx.lineWidth = 3;
+
+    // dessiner les segments de la main
+    for (const [i, j] of SEGMENTS) {
+
+        // inversion à cause du mode miroir
+        const a = versEcran(points[i]);
+        const b = versEcran(points[j]);
+
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+    }
+
+    // dessiner les 21 articulations
+    ctx.fillStyle = 'white';
+
+    for (const p of points) {
+
+        const position = versEcran(p);
+
+        ctx.beginPath();
+        ctx.arc(position.x, position.y, 4, 0, 2 * Math.PI);
+        ctx.fill();
+    }
+}
+
 
 // Étape 4 : mesurer la main
 
