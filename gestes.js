@@ -1,11 +1,7 @@
-// TD 4bis : trier des formes avec la main
-// À compléter en suivant les étapes de l'énoncé.
-//
-// Éléments de la page : demarrer, voirCamera, voirPoints, etat, video, calque,
-//                       ips, duree, ecart, doigts, geste, score, message
-
+// Orchestre gestuel : perception, suivi des mains, notes et affichage.
 import { SIMULATION, demarrerCameraSimulee, creerDetecteurSimule } from './simulation.js';
-import { FilesetResolver, HandLandmarker } from 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/vision_bundle.mjs';
+
+import { initialiserAudio, majInstrument, couperInstruments } from './audio.js';
 
 const video = document.getElementById('video');
 const calque = document.getElementById('calque');
@@ -49,6 +45,11 @@ async function chargerModele() {
     if (SIMULATION) {
         return creerDetecteurSimule();
     }
+
+    // Importer MediaPipe seulement en mode webcam : la simulation reste utilisable hors ligne.
+    const { FilesetResolver, HandLandmarker } = await import(
+        'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/vision_bundle.mjs'
+    );
 
     const moteur = await FilesetResolver.forVisionTasks(
         'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/wasm'
@@ -107,9 +108,14 @@ const mains = [
 ];
 
 let nbImages = 0;
-let dernierTemps = performance.now();
+let dernierTemps = null;
+let derniereImageTraitee = null;
 
 function majFPS(temps) {
+
+    if (dernierTemps === null) {
+        dernierTemps = temps;
+    }
 
     nbImages++;
 
@@ -129,7 +135,7 @@ function majFPS(temps) {
 
 
 
-function boucle(maintenant) {
+function traiterImage(maintenant) {
 
     // Détection des mains et mesure du temps de détection
     const debut = performance.now();
@@ -159,6 +165,8 @@ function boucle(maintenant) {
         // Si cette main est absente
         if (points === null) {
 
+            // Une main absente doit immédiatement devenir silencieuse.
+            majInstrument(i, false);
             main.pince = false;
             main.compteurFrame = 0;
 
@@ -190,10 +198,11 @@ function boucle(maintenant) {
         // Déterminer la note
         majNote(main, centre);
 
+        // Un instrument par main : jouer, changer de note ou se taire.
+        majInstrument(i, main.pince && !document.hidden, frequenceNote(main));
+
         // Dessiner la main
-        const couleur = main.pince
-            ? '#ff4444'
-            : main.couleur;
+        const couleur = main.couleur;
 
         if (document.getElementById('voirPoints').checked) {
 
@@ -211,6 +220,9 @@ function boucle(maintenant) {
                 positionEcran.y + 30
             );
         }
+
+        // Le curseur indique le point de mesure de la hauteur.
+        dessinerCurseur(main, centre);
 
         // Préparer les informations à afficher
         ecartsPouceIndex.push(
@@ -238,13 +250,25 @@ function boucle(maintenant) {
     document.getElementById('notes').textContent =
         notesDetectees.join(' / ');
 
+    dessinerEchelles();
     majFPS(maintenant);
-
-    video.requestVideoFrameCallback(boucle);
+    derniereImageTraitee = performance.now();
 }
 
 
 
+
+// En cas d'erreur, couper le son et arrêter la boucle.
+function boucle(maintenant) {
+    try {
+        traiterImage(maintenant);
+        video.requestVideoFrameCallback(boucle);
+    } catch (err) {
+        couperInstruments();
+        etat.textContent = 'Erreur de détection : ' + err.message + ' (rechargez la page)';
+        console.error(err);
+    }
+}
 
 function dessinerMain(points, couleur) {
 
@@ -292,7 +316,10 @@ function tailleMain(points) {
 
 function mesurer(points) {
 
-    const ecartPouceIndex = dist(points[4], points[8]) / tailleMain(points);
+    const tailleReference = tailleMain(points);
+    const ecartPouceIndex = tailleReference > 0.000001
+        ? dist(points[4], points[8]) / tailleReference
+        : Infinity;
 
     const indexLoin = dist(points[8], points[0]) > dist(points[5], points[0]) * 1.15;
 
@@ -329,7 +356,7 @@ function majPincement(main, mesures) {
     return main.pince;
 }
 
-// Étape 6 : le curseur
+// Étape 6 : identification des mains
 
 function centreMain(points) {
 
@@ -442,7 +469,7 @@ function associerMains(landmarks) {
 }
 
 
-// Étape 7 : attraper, déplacer, déposer
+// Étape 7 : choix de la note musicale
 
 const GAMME = [
     { nom: 'Do', freq: 261.63 },
@@ -511,34 +538,134 @@ function frequenceNote(main) {
 
 
 
-// liaison du bouton demarrer avec la fonction de démarrage de la caméra
+// Étape 8 : retour visuel, une échelle verticale par instrument.
+function dessinerCurseur(main, centre) {
+    const positionEcran = versEcran(centre);
+    ctx.save();
+    ctx.strokeStyle = main.couleur;
+    ctx.fillStyle = main.couleur;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(positionEcran.x, positionEcran.y, 13, 0, 2 * Math.PI);
+    if (main.pince) {
+        ctx.fill();
+    }
+    ctx.stroke();
+    ctx.restore();
+}
+
+function dessinerEchelle(main, x) {
+    const largeur = 124;
+    const hauteurBande = (LIMITE_BASSE - LIMITE_HAUTE) * H / GAMME.length;
+    const debutY = LIMITE_HAUTE * H;
+
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = 'bold 19px Arial';
+    ctx.fillStyle = main.couleur;
+    ctx.fillText(main.nom, x + largeur / 2, debutY - 47);
+    ctx.fillStyle = 'white';
+    ctx.font = '15px Arial';
+    ctx.fillText(main.octave === 3 ? 'Basse' : 'Mélodie',
+        x + largeur / 2, debutY - 23);
+
+    // les indices vont du grave (0) vers l'aigu (7), donc on inverse Y
+    for (let i = 0; i < GAMME.length; i++) {
+        const y = debutY + (GAMME.length - 1 - i) * hauteurBande;
+        const noteCourante = main.indiceNote === i;
+        ctx.fillStyle = noteCourante && main.pince ? main.couleur : '#141922d9';
+        ctx.fillRect(x, y, largeur, hauteurBande);
+        ctx.strokeStyle = noteCourante ? main.couleur : '#ffffff66';
+        ctx.lineWidth = noteCourante ? 3 : 1;
+        ctx.strokeRect(x, y, largeur, hauteurBande);
+        const octave = i === GAMME.length - 1 ? main.octave + 1 : main.octave;
+        ctx.font = noteCourante ? 'bold 20px Arial' : '18px Arial';
+        ctx.fillStyle = noteCourante && main.pince ? '#111827' : '#ffffff';
+        ctx.fillText(GAMME[i].nom + octave, x + largeur / 2, y + hauteurBande / 2);
+    }
+
+    // Un marqueur indique la hauteur lissée réellement utilisée pour la note.
+    if (main.positionVerticaleLissee !== null) {
+        const y = Math.max(LIMITE_HAUTE, Math.min(LIMITE_BASSE, main.positionVerticaleLissee)) * H;
+        const gauche = x < W / 2;
+        const bord = gauche ? x + largeur : x;
+        const direction = gauche ? 1 : -1;
+        ctx.fillStyle = main.couleur;
+        ctx.beginPath();
+        ctx.moveTo(bord, y);
+        ctx.lineTo(bord + direction * 13, y - 7);
+        ctx.lineTo(bord + direction * 13, y + 7);
+        ctx.closePath();
+        ctx.fill();
+    }
+
+    ctx.fillStyle = main.pince ? main.couleur : '#ffffff';
+    ctx.font = 'bold 17px Arial';
+    const statut = main.indiceNote === null ? 'Absente' : main.pince ? 'JOUE' : 'Silence';
+    ctx.fillText(statut, x + largeur / 2, LIMITE_BASSE * H + 26);
+    ctx.restore();
+}
+
+function dessinerEchelles() {
+    dessinerEchelle(mains[0], 20);
+    dessinerEchelle(mains[1], W - 20 - 124);
+}
+
+// Sécurité audio : si la caméra ou la boucle s'interrompt, ne pas laisser de note bloquée.
+setInterval(() => {
+    if (derniereImageTraitee !== null && performance.now() - derniereImageTraitee > 400) {
+        couperInstruments();
+    }
+}, 100);
+
+// Couper également le son si l'onglet est masqué ou si la vidéo s'arrête.
+document.addEventListener('visibilitychange', () => {
+    if (document.hidden) couperInstruments();
+});
+video.addEventListener('pause', couperInstruments);
+video.addEventListener('ended', couperInstruments);
+video.addEventListener('error', couperInstruments);
+window.addEventListener('pagehide', couperInstruments);
+
+// Étape 9 : démarrer l'application avec un clic utilisateur.
 const boutonDemarrer = document.getElementById('demarrer');
 
 boutonDemarrer.addEventListener('click', async () => {
-
     boutonDemarrer.disabled = true;
-
     try {
+        // Le contexte audio doit être créé ou relancé directement après un clic.
+        await initialiserAudio();
 
-        
+        etat.textContent = 'Chargement du modèle…';
         detecteur = await chargerModele();
-        console.log("modele charger");
-
+        etat.textContent = 'Démarrage de la caméra…';
         aspect = await demarrerCamera();
-
-        etat.textContent = 'Caméra active';
-
+        // Conserver les proportions réelles et aligner la vidéo et le canvas.
+        document.getElementById('scene').style.aspectRatio = String(aspect);
+        for (const piste of video.srcObject.getVideoTracks()) {
+            piste.addEventListener('ended', couperInstruments);
+        }
+        dernierTemps = null;
+        nbImages = 0;
+        etat.textContent = SIMULATION ? 'Simulation (une main)' : 'Caméra et audio actifs';
         video.requestVideoFrameCallback(boucle);
-
-        console.log('Aspect :', aspect);
-        console.log('Résolution :', video.videoWidth, video.videoHeight);
-        console.log('Détecteur :', detecteur);
-
-
     } catch (err) {
+        couperInstruments();
+        if (video.srcObject) {
+            video.srcObject.getTracks().forEach(piste => piste.stop());
+            video.srcObject = null;
+        }
         etat.textContent = 'Erreur : ' + err.message;
-
+        console.error(err);
         boutonDemarrer.disabled = false;
     }
 });
 
+// Masquer l'image sans interrompre la lecture ni la détection.
+document.getElementById('voirCamera').addEventListener('change', (e) => {
+    video.style.opacity = e.target.checked ? '0.55' : '0';
+});
+
+// Les échelles sont visibles avant même le démarrage.
+dessinerEchelles();
