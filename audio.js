@@ -1,13 +1,10 @@
-
 let contexteAudio = null;
-let sortieAudio = null;
 const instruments = [];
 
 const ATTAQUE = 0.02;
 const RELACHE = 0.08;
 
-
-function creerInstrument(type, frequence) {
+function creerInstrument(type, frequence, sortieAudio) {
     const oscillateur = new OscillatorNode(contexteAudio, {
         type: type,
         frequency: frequence
@@ -20,53 +17,43 @@ function creerInstrument(type, frequence) {
     return { oscillateur, enveloppe, joue: false, frequence };
 }
 
+// permet de créer le contexte audio et les 2 instruemnts
+// appeler quand on appuie sur démarrer
 export async function initialiserAudio() {
     if (contexteAudio === null) {
         contexteAudio = new AudioContext();
-        sortieAudio = new GainNode(contexteAudio, { gain: 0.3 });
+        const sortieAudio = new GainNode(contexteAudio, { gain: 0.3 });
         sortieAudio.connect(contexteAudio.destination);
 
-        instruments.push(creerInstrument('triangle', 130.815));
-        instruments.push(creerInstrument('sine', 261.63));
+        instruments.push(creerInstrument('triangle', 130.815, sortieAudio));
+        instruments.push(creerInstrument('sine', 261.63, sortieAudio));
     }
+
     if (contexteAudio.state === 'suspended') {
         await contexteAudio.resume();
     }
 }
 
-// appelée à chaque image mais n'agit que lorsque l'état ou la note change
+// reçoit l'indice de l'instrument, son état et la fréquence à jouer
 export function majInstrument(indiceInstrument, doitJouer, frequence = null) {
     const instrument = instruments[indiceInstrument];
-    if (!instrument) {
-        return;
-    }
-
     const temps = contexteAudio.currentTime;
 
-    // changer la note sans recréer ni redémarrer l'oscillateur
     if (doitJouer && frequence !== instrument.frequence) {
         instrument.oscillateur.frequency.setValueAtTime(frequence, temps);
         instrument.frequence = frequence;
     }
 
-    // pas de nouvelle rampe de volume si l'état n'a pas changé
     if (doitJouer === instrument.joue) {
         return;
     }
 
     const gain = instrument.enveloppe.gain;
-    // annuler les rampes futures tout en gardant la valeur actuelle du gain
     gain.cancelAndHoldAtTime(temps);
-    if (doitJouer) {
-        gain.linearRampToValueAtTime(1, temps + ATTAQUE);
-    } else {
-        gain.linearRampToValueAtTime(0, temps + RELACHE);
-    }
-    instrument.joue = doitJouer;
-}
+    gain.linearRampToValueAtTime(
+        doitJouer ? 1 : 0,
+        temps + (doitJouer ? ATTAQUE : RELACHE)
+    );
 
-export function couperInstruments() {
-    for (let i = 0; i < instruments.length; i++) {
-        majInstrument(i, false);
-    }
+    instrument.joue = doitJouer;
 }
