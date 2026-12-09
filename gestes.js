@@ -134,6 +134,7 @@ function majFPS(temps) {
 function boucle(maintenant) {
 
     const debut = performance.now();
+    // récupérer les points grâce au modele
     const res = detecteur.detectForVideo(video, maintenant);
     const dureeDetection = performance.now() - debut;
 
@@ -141,12 +142,14 @@ function boucle(maintenant) {
 
     ctx.clearRect(0, 0, W, H);
 
+    // identifier les mains au tout début quand une main apparait à l'écran
     const mainsAssociees = associerMains(res.landmarks);
 
     const ecartsPouceIndex = [];
     const gestesDetectes = [];
     const notesDetectees = [];
 
+    // pour chaque main, donc gauche et droite
     for (let i = 0; i < mains.length; i++) {
 
         const main = mains[i];
@@ -366,7 +369,7 @@ function associerMains(landmarks) {
         let indiceMain;
 
         if (!gaucheConnue && !droiteConnue) {
-            // Coordonnées caméra : inversion à cause du miroir
+            // coordonnées caméra : inversion à cause du miroir
             indiceMain = centres[0].x > 0.5 ? 0 : 1;
         } else {
             const distanceGauche = distanceSuivi(mains[0], centres[0]);
@@ -467,6 +470,7 @@ function frequenceNote(main) {
     return note.freq * Math.pow(2, main.octave - 4);
 }
 
+// affiche les règles des notes sur les cotés, sur le canva
 function dessinerEchelle(main, x) {
     const largeur = 110;
     const hauteurBande = (LIMITE_BASSE - LIMITE_HAUTE) * H / GAMME.length;

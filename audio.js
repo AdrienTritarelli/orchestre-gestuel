@@ -25,8 +25,8 @@ export async function initialiserAudio() {
         const sortieAudio = new GainNode(contexteAudio, { gain: 0.3 });
         sortieAudio.connect(contexteAudio.destination);
 
-        instruments.push(creerInstrument('triangle', 130.815, sortieAudio));
-        instruments.push(creerInstrument('sine', 261.63, sortieAudio));
+        instruments.push(creerInstrument('square', 130.815, sortieAudio));
+        instruments.push(creerInstrument('sawtooth', 261.63, sortieAudio));
     }
 
     if (contexteAudio.state === 'suspended') {
